@@ -115,3 +115,37 @@ def test_no_chunk_is_empty(tmp_path):
     chunks = parse_corpus(corpus)
 
     assert all(c.text.strip() for c in chunks)
+
+
+def test_openapi_method_whitelist_excludes_non_method_keys(tmp_path):
+    """Verify that non-HTTP-method keys in a path item are excluded by the whitelist."""
+    spec = {
+        "paths": {
+            "/api/test": {
+                "get": {
+                    "summary": "Test Get",
+                    "description": "A get operation",
+                    "parameters": [],
+                    "responses": {"200": {"description": "Success"}},
+                },
+                "servers": {  # Not an HTTP method; should be skipped
+                    "url": "https://api.example.com"
+                },
+                "x-internal": {  # Vendor extension; should be skipped
+                    "version": "1.0"
+                }
+            }
+        }
+    }
+    path = write(tmp_path, "test.json", json.dumps(spec))
+
+    chunks = parse_openapi(path)
+
+    # Should only have 1 chunk from the GET operation
+    assert len(chunks) == 1
+    chunk = chunks[0]
+    assert chunk.format == "openapi"
+    assert chunk.parent_context == "GET /api/test"
+    # Verify the excluded keys are not referenced as operations
+    assert "servers" not in chunk.parent_context
+    assert "x-internal" not in chunk.parent_context

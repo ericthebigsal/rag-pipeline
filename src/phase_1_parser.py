@@ -14,6 +14,9 @@ class Chunk:
     text: str
 
 
+_HTTP_METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+
+
 def parse_openapi(path: Path) -> list[Chunk]:
     spec = json.loads(path.read_text())
     source_file = str(path)
@@ -22,6 +25,8 @@ def parse_openapi(path: Path) -> list[Chunk]:
         if not isinstance(methods, dict):
             continue
         for method, operation in methods.items():
+            if method.lower() not in _HTTP_METHODS:
+                continue
             if not isinstance(operation, dict):
                 continue
             block = {
@@ -50,13 +55,25 @@ def parse_markdown(path: Path) -> list[Chunk]:
     text = path.read_text()
     source_file = str(path)
     chunks: list[Chunk] = []
+    seen_ids: set[str] = set()
+
+    def make_unique_id(candidate: str) -> str:
+        if candidate not in seen_ids:
+            seen_ids.add(candidate)
+            return candidate
+        n = 2
+        while f"{candidate}::{n}" in seen_ids:
+            n += 1
+        unique = f"{candidate}::{n}"
+        seen_ids.add(unique)
+        return unique
 
     h2_matches = list(_H2.finditer(text))
     if not h2_matches:
         stripped = text.strip()
         if stripped:
             chunks.append(Chunk(
-                id=f"{source_file}::0",
+                id=make_unique_id(f"{source_file}::0"),
                 source_file=source_file,
                 format="markdown",
                 parent_context=None,
@@ -67,7 +84,7 @@ def parse_markdown(path: Path) -> list[Chunk]:
     intro = text[:h2_matches[0].start()].strip()
     if intro:
         chunks.append(Chunk(
-            id=f"{source_file}::intro",
+            id=make_unique_id(f"{source_file}::intro"),
             source_file=source_file,
             format="markdown",
             parent_context=None,
@@ -83,7 +100,7 @@ def parse_markdown(path: Path) -> list[Chunk]:
         h3_matches = list(_H3.finditer(section))
         if not h3_matches:
             chunks.append(Chunk(
-                id=f"{source_file}::{heading}",
+                id=make_unique_id(f"{source_file}::{heading}"),
                 source_file=source_file,
                 format="markdown",
                 parent_context=None,
@@ -100,7 +117,7 @@ def parse_markdown(path: Path) -> list[Chunk]:
             if j == 0 and pre:
                 sub_text = f"{pre}\n\n{sub_text}"
             chunks.append(Chunk(
-                id=f"{source_file}::{heading}::{sub_heading}",
+                id=make_unique_id(f"{source_file}::{heading}::{sub_heading}"),
                 source_file=source_file,
                 format="markdown",
                 parent_context=f"## {heading}",

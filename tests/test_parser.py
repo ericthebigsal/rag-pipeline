@@ -83,6 +83,27 @@ def test_chunk_ids_are_unique(tmp_path):
     assert len(ids) == len(set(ids))
 
 
+def test_duplicate_headings_get_unique_ids(tmp_path):
+    content = (
+        "# Title\n\n"
+        "## Setup\n\n"
+        "### Step\n\nfirst variant\n\n"
+        "### Step\n\nsecond variant\n\n"
+        "## Setup\n\nduplicate top-level section\n"
+    )
+    path = write(tmp_path, "duplicates.md", content)
+
+    chunks = parse_markdown(path)
+    ids = [c.id for c in chunks]
+
+    assert len(ids) == len(set(ids))
+    step_chunks = [c for c in chunks if "::Setup::Step" in c.id]
+    assert len(step_chunks) == 2
+    assert step_chunks[0].id != step_chunks[1].id
+    assert any("first variant" in c.text for c in step_chunks)
+    assert any("second variant" in c.text for c in step_chunks)
+
+
 def test_no_chunk_is_empty(tmp_path):
     corpus = tmp_path / "corpus"
     (corpus / "klaviyo-openapi").mkdir(parents=True)

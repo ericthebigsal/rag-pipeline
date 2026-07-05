@@ -1,0 +1,127 @@
+"""Structural chunking for OpenAPI specs and Markdown skill docs."""
+import json
+import re
+from dataclasses import dataclass, asdict
+from pathlib import Path
+
+
+@dataclass
+class Chunk:
+    id: str
+    source_file: str
+    format: str  # "openapi" | "markdown"
+    parent_context: str | None
+    text: str
+
+
+def parse_openapi(path: Path) -> list[Chunk]:
+    spec = json.loads(path.read_text())
+    source_file = str(path)
+    chunks: list[Chunk] = []
+    for api_path, methods in spec.get("paths", {}).items():
+        if not isinstance(methods, dict):
+            continue
+        for method, operation in methods.items():
+            if not isinstance(operation, dict):
+                continue
+            block = {
+                "summary": operation.get("summary", ""),
+                "description": operation.get("description", ""),
+                "parameters": operation.get("parameters", []),
+                "requestBody": operation.get("requestBody", {}),
+                "responses": operation.get("responses", {}),
+            }
+            parent_context = f"{method.upper()} {api_path}"
+            chunks.append(Chunk(
+                id=f"{source_file}::{parent_context}",
+                source_file=source_file,
+                format="openapi",
+                parent_context=parent_context,
+                text=json.dumps(block, indent=2),
+            ))
+    return chunks
+
+
+_H2 = re.compile(r"^## (.+)$", re.MULTILINE)
+_H3 = re.compile(r"^### (.+)$", re.MULTILINE)
+
+
+def parse_markdown(path: Path) -> list[Chunk]:
+    text = path.read_text()
+    source_file = str(path)
+    chunks: list[Chunk] = []
+
+    h2_matches = list(_H2.finditer(text))
+    if not h2_matches:
+        stripped = text.strip()
+        if stripped:
+            chunks.append(Chunk(
+                id=f"{source_file}::0",
+                source_file=source_file,
+                format="markdown",
+                parent_context=None,
+                text=stripped,
+            ))
+        return chunks
+
+    intro = text[:h2_matches[0].start()].strip()
+    if intro:
+        chunks.append(Chunk(
+            id=f"{source_file}::intro",
+            source_file=source_file,
+            format="markdown",
+            parent_context=None,
+            text=intro,
+        ))
+
+    for i, h2 in enumerate(h2_matches):
+        heading = h2.group(1).strip()
+        start = h2.start()
+        end = h2_matches[i + 1].start() if i + 1 < len(h2_matches) else len(text)
+        section = text[start:end]
+
+        h3_matches = list(_H3.finditer(section))
+        if not h3_matches:
+            chunks.append(Chunk(
+                id=f"{source_file}::{heading}",
+                source_file=source_file,
+                format="markdown",
+                parent_context=None,
+                text=section.strip(),
+            ))
+            continue
+
+        pre = section[:h3_matches[0].start()].strip()
+        for j, h3 in enumerate(h3_matches):
+            sub_heading = h3.group(1).strip()
+            sub_start = h3.start()
+            sub_end = h3_matches[j + 1].start() if j + 1 < len(h3_matches) else len(section)
+            sub_text = section[sub_start:sub_end].strip()
+            if j == 0 and pre:
+                sub_text = f"{pre}\n\n{sub_text}"
+            chunks.append(Chunk(
+                id=f"{source_file}::{heading}::{sub_heading}",
+                source_file=source_file,
+                format="markdown",
+                parent_context=f"## {heading}",
+                text=sub_text,
+            ))
+    return chunks
+
+
+def parse_corpus(corpus_dir: Path) -> list[Chunk]:
+    chunks: list[Chunk] = []
+
+    openapi_dir = corpus_dir / "klaviyo-openapi"
+    for path in sorted(openapi_dir.glob("*.json")):
+        chunks.extend(parse_openapi(path))
+
+    skills_dir = corpus_dir / "skills"
+    for path in sorted(skills_dir.glob("*.md")):
+        chunks.extend(parse_markdown(path))
+
+    return chunks
+
+
+def chunk_to_dict(chunk: Chunk) -> dict:
+    return asdict(chunk)

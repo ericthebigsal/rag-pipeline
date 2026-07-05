@@ -1,0 +1,96 @@
+import json
+from pathlib import Path
+
+from src.phase_1_parser import parse_openapi, parse_markdown, parse_corpus
+
+
+def write(tmp_path: Path, name: str, content: str) -> Path:
+    p = tmp_path / name
+    p.write_text(content)
+    return p
+
+
+def test_openapi_operation_bundles_path_method_params_body(tmp_path):
+    spec = {
+        "paths": {
+            "/api/profiles": {
+                "post": {
+                    "summary": "Create Profile",
+                    "description": "Upsert a profile.",
+                    "parameters": [{"name": "revision", "in": "header"}],
+                    "requestBody": {"content": {"application/json": {"schema": {"type": "object"}}}},
+                    "responses": {"200": {"description": "OK"}},
+                }
+            }
+        }
+    }
+    path = write(tmp_path, "profiles.json", json.dumps(spec))
+
+    chunks = parse_openapi(path)
+
+    assert len(chunks) == 1
+    chunk = chunks[0]
+    assert chunk.format == "openapi"
+    assert chunk.parent_context == "POST /api/profiles"
+    body = json.loads(chunk.text)
+    assert body["summary"] == "Create Profile"
+    assert body["parameters"][0]["name"] == "revision"
+    assert body["requestBody"]["content"]["application/json"]["schema"]["type"] == "object"
+
+
+def test_markdown_section_without_h3_stays_single_chunk(tmp_path):
+    content = "# Title\n\n## Known Live Issues\n\n| Issue | Fix |\n|---|---|\n| 401 | retry |\n"
+    path = write(tmp_path, "skill.md", content)
+
+    chunks = parse_markdown(path)
+
+    section_chunks = [c for c in chunks if c.id.endswith("::Known Live Issues")]
+    assert len(section_chunks) == 1
+    assert section_chunks[0].parent_context is None
+    assert "401" in section_chunks[0].text
+
+
+def test_markdown_h3_subchunks_carry_parent_heading(tmp_path):
+    content = (
+        "# Title\n\n"
+        "## Manage Profiles\n\n"
+        "### Before calling upsert_profile\n\nbody one\n\n"
+        "### Before calling delete_profile\n\nbody two\n\n"
+        "## Known Live Issues\n\nno subsections here\n"
+    )
+    path = write(tmp_path, "skill.md", content)
+
+    chunks = parse_markdown(path)
+
+    sub_chunks = [c for c in chunks if c.parent_context == "## Manage Profiles"]
+    assert len(sub_chunks) == 2
+    assert any("body one" in c.text for c in sub_chunks)
+    assert any("body two" in c.text for c in sub_chunks)
+    assert all(c.format == "markdown" for c in sub_chunks)
+
+
+def test_chunk_ids_are_unique(tmp_path):
+    corpus = tmp_path / "corpus"
+    (corpus / "klaviyo-openapi").mkdir(parents=True)
+    (corpus / "skills").mkdir(parents=True)
+    spec = {"paths": {"/api/profiles": {"get": {"summary": "List", "description": "", "parameters": [], "responses": {}}}}}
+    (corpus / "klaviyo-openapi" / "profiles.json").write_text(json.dumps(spec))
+    (corpus / "skills" / "klaviyo-api.md").write_text("## Auth\n\nheaders here\n")
+
+    chunks = parse_corpus(corpus)
+    ids = [c.id for c in chunks]
+
+    assert len(ids) == len(set(ids))
+
+
+def test_no_chunk_is_empty(tmp_path):
+    corpus = tmp_path / "corpus"
+    (corpus / "klaviyo-openapi").mkdir(parents=True)
+    (corpus / "skills").mkdir(parents=True)
+    spec = {"paths": {"/api/profiles": {"get": {"summary": "List", "description": "", "parameters": [], "responses": {}}}}}
+    (corpus / "klaviyo-openapi" / "profiles.json").write_text(json.dumps(spec))
+    (corpus / "skills" / "klaviyo-api.md").write_text("## Auth\n\nheaders here\n")
+
+    chunks = parse_corpus(corpus)
+
+    assert all(c.text.strip() for c in chunks)

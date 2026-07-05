@@ -6,13 +6,13 @@
 
 **Architecture:** Four sequential phase scripts (`phase_1_parser.py` → `phase_2_embed.py` → `phase_3_search.py` → `phase_4_app.py`) operating on a static, repo-local corpus copied from `agentic-example`. Chunking preserves structural parent context (OpenAPI operation identifiers, Markdown `##` headings) via a `parent_context` field that is stitched back in at prompt-assembly time, not baked into the embedded text.
 
-**Tech Stack:** Python 3.10+, `google-genai` SDK (`text-embedding-004`, `gemini-2.5-flash`), NumPy, `pytest`, `python-dotenv`.
+**Tech Stack:** Python 3.10+, `google-genai` SDK (`gemini-embedding-001`, `gemini-2.5-flash`), NumPy, `pytest`, `python-dotenv`.
 
 ## Global Constraints
 
 - Target Python 3.10+, local terminal execution (project-brief.md).
 - No RAG frameworks (no LangChain/LlamaIndex) — chunking, embedding storage, similarity search, and prompt assembly are all hand-written.
-- Embedding model: `text-embedding-004` via the `google-genai` SDK.
+- Embedding model: `gemini-embedding-001` via the `google-genai` SDK.
 - Generation model: `gemini-2.5-flash`.
 - Vector storage: `data/vectors.npy` (float32 matrix) + `data/metadata.jsonl`, row-aligned strictly by insertion order.
 - `GEMINI_API_KEY` is read from the environment only, never hardcoded; every entry point fails fast with a clear message if it's missing.
@@ -477,7 +477,7 @@ from google import genai
 from src.phase_1_parser import Chunk, chunk_to_dict, parse_corpus
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EMBEDDING_MODEL = "text-embedding-004"
+EMBEDDING_MODEL = "gemini-embedding-001"
 
 
 def embed_chunks(chunks: list[Chunk], client) -> np.ndarray:
@@ -653,7 +653,7 @@ from pathlib import Path
 import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EMBEDDING_MODEL = "text-embedding-004"
+EMBEDDING_MODEL = "gemini-embedding-001"
 
 
 def cosine_similarity(query_vec: np.ndarray, matrix: np.ndarray) -> np.ndarray:
@@ -895,7 +895,7 @@ Create `notes/rag-primer.md`, pitched at the same "200-level, no ML background a
 
 1. **What is RAG, and why not just prompt the model?** — the hallucination problem, grounding answers in retrieved documents.
 2. **The chunking trap** — why naive fixed-size splitting breaks structured docs; this project's operation/section-level chunking with parent-context stitching (reference the real chunk count from Task 3's Step 5 sanity check, and name `POST /api/profiles` as a concrete OpenAPI example and `## Manage Profiles` as a concrete Markdown example).
-3. **Embeddings** — turning text into vectors; name `text-embedding-004` and the actual vector dimensionality observed in `data/vectors.npy.shape` from Task 4.
+3. **Embeddings** — turning text into vectors; name `gemini-embedding-001` and the actual vector dimensionality observed in `data/vectors.npy.shape` from Task 4.
 4. **Cosine similarity** — the math, in plain language, with the formula from `project-brief.md`; explain why it's dot product of normalized vectors.
 5. **Retrieval + prompt assembly** — how `top_k` results become the `VERIFIED CONTEXT` block; reference the actual prompt template from `phase_4_app.py`.
 6. **Generation** — how `gemini-2.5-flash` uses the assembled prompt; reference the two milestones' real results from `data/milestone_results.txt` (Task 6) as concrete before/after evidence.
@@ -923,7 +923,7 @@ Create `notes/pipeline-notes.md`, pitched at the same rigor/audience as `/Users/
 
 1. **Abstract** — one paragraph: what was built, the corpus (real chunk count from Task 3), the two verification results in one sentence each.
 2. **Motivation** — why hand-rolled RAG instead of a framework; the specific chunking trap this project tests.
-3. **Methodology** — corpus construction (source: `agentic-example`, exactly which files, per Task 2), chunking algorithm (operation/section-level with parent-context stitching, per Task 3 — describe the actual regex-boundary algorithm), embedding (`text-embedding-004`, per-chunk calls, per Task 4), retrieval (cosine similarity over the full matrix, no ANN index, per Task 5), generation (`gemini-2.5-flash`, prompt template, per Task 6).
+3. **Methodology** — corpus construction (source: `agentic-example`, exactly which files, per Task 2), chunking algorithm (operation/section-level with parent-context stitching, per Task 3 — describe the actual regex-boundary algorithm), embedding (`gemini-embedding-001`, per-chunk calls, per Task 4), retrieval (cosine similarity over the full matrix, no ANN index, per Task 5), generation (`gemini-2.5-flash`, prompt template, per Task 6).
 4. **Results** — reproduce the actual transcripts from `data/milestone_results.txt` verbatim for both milestones, with a paragraph of analysis under each explaining what the transcript demonstrates about chunking fidelity.
 5. **Limitations** — no ANN index (linear scan doesn't scale past this corpus size), no HubSpot OpenAPI JSON (skill markdown only for that platform, per the design spec's documented asymmetry), single embedding call per query with no caching.
 

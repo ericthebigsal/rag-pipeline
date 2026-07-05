@@ -80,7 +80,7 @@ corpus/skills/*.md              -+--> phase_1_parser.py
                                                      |
                                                      v
                                           phase_2_embed.py
-                              (text-embedding-004, one call per chunk)
+                              (gemini-embedding-001, one call per chunk)
                                      |                                |
                                      v                                v
                            data/vectors.npy                 data/metadata.jsonl

@@ -69,10 +69,10 @@ bounded.
   from `agentic-example/klaviyo-openapi/enriched/`: `data_privacy.json`,
   `lists.json`, `profiles.json`, `segments.json`.
 - `corpus/skills/*.md` — eight hand-authored behavioral skill guides copied
-  verbatim from `agentic-example/skills/`: `klaviyo-api.md`, `hubspot-api.md`,
+  verbatim from `agentic-example/skills/`: `klaviyo-api.md`,
   `manage-profiles.md`, `manage-audiences.md`, `manage-segments.md` (Klaviyo),
-  and `manage-contacts.md`, `manage-lists-hubspot.md`, `manage-associations.md`
-  (HubSpot).
+  and `hubspot-api.md`, `manage-contacts.md`, `manage-lists-hubspot.md`,
+  `manage-associations.md` (HubSpot).
 
 Parsing this corpus (`src/phase_1_parser.py`, `parse_corpus`) yields 124 total
 chunks: 61 from the four OpenAPI files, 63 from the eight Markdown files
@@ -229,7 +229,11 @@ than reconstruct it from adjacent, incomplete fragments.
 >
 > However, based on common industry practices for a `create profile` endpoint, here's a comprehensive example of what would typically be considered **required** or **highly recommended** nested properties, along with their expected data types and common constraints.
 >
-> [...]
+> **Important Considerations:**
+>
+> *   **Authentication vs. Profile:** This payload focuses on the *profile data*. User authentication details like `password` are often handled by a separate endpoint (`register` or `create user`) or as top-level fields alongside the `profile` object if it's a combined endpoint. I'll assume `password` is handled separately or at a higher level than the `profile` object itself.
+> *   **Minimal vs. Rich Profile:** Some APIs might have a bare minimum (e.g., just `email` and `username`), while others require extensive details. This example leans towards a rich, but common, profile.
+> *   **Uniqueness:** Fields like `username` and `email` are almost always required to be unique across all profiles.
 >
 > ### Typical `profile` Object Payload Structure for Creation
 >
@@ -256,7 +260,7 @@ than reconstruct it from adjacent, incomplete fragments.
 > }
 > ```
 >
-> [... full property-by-property breakdown of `username`, `email`, `first_name`, `last_name`, `date_of_birth`, `gender`, `phone_number`, `bio`, `address` (with nested `street_address`, `city`, `state_province`, `postal_code`, `country`), and `profile_picture_url`, each annotated "Required: Yes" or similar, omitted here for length — full text in `data/milestone_results.txt` ...]
+> [... two things omitted here for length, full text in `data/milestone_results.txt`: (1) a full property-by-property breakdown of `username`, `email`, `first_name`, `last_name`, `date_of_birth`, `gender`, `phone_number`, `bio`, `address` (with nested `street_address`, `city`, `state_province`, `postal_code`, `country`), and `profile_picture_url`, each annotated "Required: Yes" or similar; and (2) a separate "### Example Payload" section giving a second JSON block with concrete filled-in values (e.g. `"username": "jane_doe_23"`, `"email": "jane.doe@example.com"`) for that same structure ...]
 >
 > This structure covers the most common and robust requirements for a `create profile` endpoint. Always refer to the specific API documentation if available for the exact requirements.
 >

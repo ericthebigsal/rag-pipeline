@@ -18,18 +18,39 @@ _HTTP_METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "tr
 
 _SCHEMA_REF_PREFIX = "#/components/schemas/"
 
+# Last-resort cap on serialized chunk size (chars). Schemas that are shallow
+# but very wide (e.g. a oneOf enumeration of many substantial variants) can
+# blow past the depth limit's protection; this bounds the final text length.
+MAX_CHUNK_CHARS = 6000
 
-def _resolve_refs(obj, schemas: dict, seen: frozenset = frozenset()):
-    """Recursively inline $ref pointers against components/schemas."""
+# Max number of $ref hops to follow in a single resolution path. This is
+# distinct from `seen`, which prevents revisiting the same schema name
+# (cycle guard); `max_depth` bounds how many hops deep we'll go even through
+# an acyclic but very long chain of unrelated schemas. A depth of 4 is
+# enough to reach the 2-3 levels of nesting that matter for real endpoint
+# schemas (Query -> ResourceObject -> Attributes) while stopping runaway
+# expansion through wide/deep unrelated schema graphs.
+_DEFAULT_MAX_DEPTH = 4
+
+
+def _resolve_refs(obj, schemas: dict, seen: frozenset = frozenset(), depth: int = 0, max_depth: int = _DEFAULT_MAX_DEPTH):
+    """Recursively inline $ref pointers against components/schemas.
+
+    `seen` guards against cycles (revisiting the same schema name in the
+    current path). `depth` counts how many $ref hops have been followed in
+    the current path and is independent of `seen`; once `depth` reaches
+    `max_depth`, further $refs are left unresolved as the original
+    `{"$ref": "..."}` dict rather than expanded.
+    """
     if isinstance(obj, dict):
         if set(obj.keys()) == {"$ref"} and obj["$ref"].startswith(_SCHEMA_REF_PREFIX):
             name = obj["$ref"][len(_SCHEMA_REF_PREFIX):]
-            if name in seen or name not in schemas:
+            if name in seen or name not in schemas or depth >= max_depth:
                 return obj
-            return _resolve_refs(schemas[name], schemas, seen | {name})
-        return {k: _resolve_refs(v, schemas, seen) for k, v in obj.items()}
+            return _resolve_refs(schemas[name], schemas, seen | {name}, depth + 1, max_depth)
+        return {k: _resolve_refs(v, schemas, seen, depth, max_depth) for k, v in obj.items()}
     if isinstance(obj, list):
-        return [_resolve_refs(v, schemas, seen) for v in obj]
+        return [_resolve_refs(v, schemas, seen, depth, max_depth) for v in obj]
     return obj
 
 
@@ -54,12 +75,19 @@ def parse_openapi(path: Path) -> list[Chunk]:
                 "responses": _resolve_refs(operation.get("responses", {}), schemas),
             }
             parent_context = f"{method.upper()} {api_path}"
+            text = json.dumps(block, indent=2)
+            if len(text) > MAX_CHUNK_CHARS:
+                original_len = len(text)
+                text = (
+                    f"{text[:MAX_CHUNK_CHARS]}\n"
+                    f"... [truncated: schema too large to fully inline, {original_len} total characters]"
+                )
             chunks.append(Chunk(
                 id=f"{source_file}::{parent_context}",
                 source_file=source_file,
                 format="openapi",
                 parent_context=parent_context,
-                text=json.dumps(block, indent=2),
+                text=text,
             ))
     return chunks
 

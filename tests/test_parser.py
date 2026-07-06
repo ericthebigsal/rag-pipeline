@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from src.phase_1_parser import parse_openapi, parse_markdown, parse_corpus
+from src.phase_1_parser import parse_openapi, parse_markdown, parse_corpus, MAX_CHUNK_CHARS
 
 
 def write(tmp_path: Path, name: str, content: str) -> Path:
@@ -128,6 +128,110 @@ def test_openapi_ref_cycle_does_not_infinite_loop(tmp_path):
     schema_b_inlined = schema_a["properties"]["related"]
     # The cyclic occurrence (A -> B -> A) must be left as an unresolved $ref marker.
     assert schema_b_inlined["properties"]["back"] == {"$ref": "#/components/schemas/SchemaA"}
+
+
+def test_openapi_ref_chain_deeper_than_max_depth_leaves_bare_ref(tmp_path):
+    """A long acyclic $ref chain (A -> B -> C -> D -> E) must stop resolving
+    once the default max_depth (hop count) is exceeded, leaving the schema
+    at the boundary as a bare unresolved $ref rather than expanding forever.
+    """
+    spec = {
+        "paths": {
+            "/api/chained": {
+                "get": {
+                    "summary": "Chained",
+                    "description": "",
+                    "parameters": [],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/SchemaA"}
+                                }
+                            },
+                        }
+                    },
+                }
+            }
+        },
+        "components": {
+            "schemas": {
+                "SchemaA": {"type": "object", "properties": {"next": {"$ref": "#/components/schemas/SchemaB"}}},
+                "SchemaB": {"type": "object", "properties": {"next": {"$ref": "#/components/schemas/SchemaC"}}},
+                "SchemaC": {"type": "object", "properties": {"next": {"$ref": "#/components/schemas/SchemaD"}}},
+                "SchemaD": {"type": "object", "properties": {"next": {"$ref": "#/components/schemas/SchemaE"}}},
+                "SchemaE": {"type": "object", "properties": {"leaf": {"type": "string"}}},
+            }
+        },
+    }
+    path = write(tmp_path, "chained.json", json.dumps(spec))
+
+    chunks = parse_openapi(path)
+
+    assert len(chunks) == 1
+    body = json.loads(chunks[0].text)
+    schema = body["responses"]["200"]["content"]["application/json"]["schema"]
+    # Root ref (hop 1) resolves to SchemaA's actual content.
+    assert schema["type"] == "object"
+    # Walk down the resolved hops: A -> B -> C -> D each get inlined...
+    node = schema
+    for _ in range(3):
+        node = node["properties"]["next"]
+        assert node["type"] == "object"
+    # ...but the hop that would resolve SchemaD -> SchemaE exceeds the
+    # default max_depth, so SchemaE is left as a bare unresolved $ref.
+    node = node["properties"]["next"]
+    assert node == {"$ref": "#/components/schemas/SchemaE"}
+
+
+def test_openapi_oversized_block_gets_truncated(tmp_path):
+    """A shallow but very wide resolved schema (many substantial sibling
+    properties, not a long $ref chain) must be truncated to MAX_CHUNK_CHARS
+    with a clear truncation marker appended, as a last-resort size cap.
+    """
+    wide_properties = {
+        f"field_{i}": {
+            "type": "string",
+            "description": "x" * 200,
+        }
+        for i in range(60)
+    }
+    spec = {
+        "paths": {
+            "/api/wide": {
+                "post": {
+                    "summary": "Wide",
+                    "description": "",
+                    "parameters": [],
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {"$ref": "#/components/schemas/WideSchema"}
+                            }
+                        }
+                    },
+                    "responses": {},
+                }
+            }
+        },
+        "components": {
+            "schemas": {
+                "WideSchema": {"type": "object", "properties": wide_properties},
+            }
+        },
+    }
+    path = write(tmp_path, "wide.json", json.dumps(spec))
+
+    chunks = parse_openapi(path)
+
+    assert len(chunks) == 1
+    text = chunks[0].text
+    assert len(text) < MAX_CHUNK_CHARS + 200  # bounded (truncated text + marker), not runaway
+    assert "[truncated: schema too large to fully inline" in text
+    # The truncated body itself must be at most MAX_CHUNK_CHARS chars before the marker.
+    marker_index = text.index("\n... [truncated:")
+    assert marker_index == MAX_CHUNK_CHARS
 
 
 def test_markdown_section_without_h3_stays_single_chunk(tmp_path):

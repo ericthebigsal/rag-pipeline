@@ -318,20 +318,27 @@ generation model, context present or absent.
   detail (the equivalent of Milestone 1's precision, but for HubSpot) cannot be
   answered by this pipeline at all; only prose-level behavioral guidance is
   available for that platform.
-- **The truncation net is a bound, not a fix, for very wide schemas.**
-  `MAX_CHUNK_CHARS = 6000` and the requestBody/responses-before-parameters key
-  ordering (Methodology) protect the specific case this project's milestones
-  exercise (`POST /api/profiles`), but any operation whose resolved schema
-  graph is both wide and front-loaded past 6,000 characters will still lose
-  content to truncation. `POST /api/segments`, whose `requestBody` resolves
-  through Klaviyo's segment condition-type schema graph (on the order of 150
-  interrelated filter-type schemas), is the most extreme case in this corpus —
-  its fully resolved, unbounded schema serializes to 783,502 characters before
-  any bounding is applied, and even after the depth limit and truncation net,
-  the stored chunk is not a complete representation of that endpoint's real
-  schema. A question that depended on schema detail past the truncation
-  boundary for that specific endpoint would not be answerable from the stored
-  chunk alone.
+- **Both bounding mechanisms trade completeness for a bounded chunk, and
+  different operations hit different ones.** `POST /api/profiles` — the
+  operation both milestones exercise — is shallow but textually wide: its
+  depth-limited resolution still serializes past 6,000 characters, so it hits
+  the truncation net (final chunk: 6,074 characters, ending mid-structure with
+  the `"... [truncated ...]"` marker; Methodology). `POST /api/segments` is the
+  opposite case: its `requestBody` resolves through Klaviyo's segment
+  condition-type schema graph (on the order of 150 interrelated filter-type
+  schemas) and, left fully unbounded, would serialize to well over 100,000
+  characters — 783,502 characters was the figure originally measured before
+  any bounding existed (`indent=2`-formatted; the equivalent compact-JSON
+  figure is roughly 118,000). In the current corpus this operation's chunk
+  (5,870 characters) never reaches the truncation net at all, because the
+  4-hop `$ref` depth limit (`_DEFAULT_MAX_DEPTH`) stops resolution first,
+  leaving parts of that schema graph as literal, unresolved
+  `{"$ref": "#/components/schemas/..."}` markers (confirmed present in the
+  live chunk text) rather than expanded content. Either way, the stored chunk
+  for a sufficiently large/wide schema is not a complete representation of
+  that endpoint's real schema — a question depending on detail past either
+  bound (truncated text, or a `$ref` the depth limit refused to follow) would
+  not be answerable from the stored chunk alone.
 - **Single, uncached embedding call per query.** Every call to `search()`
   issues one live `embed_content` call for the query text before any
   similarity math runs; there is no query-embedding cache, so repeated or

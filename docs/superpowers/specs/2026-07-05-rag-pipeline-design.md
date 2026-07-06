@@ -106,19 +106,48 @@ property from its parent endpoint or section — exactly the failure mode the
 brief's Context Fragmentation Test is designed to catch.
 
 - **OpenAPI**: one chunk per operation (`path` + `method`), bundling summary,
-  parameters, request body schema, and responses together into a single
-  self-contained block. Klaviyo's spec references request/response schemas
-  indirectly via `{"$ref": "#/components/schemas/Name"}` rather than inlining
-  them — discovered during Task 6's milestone verification to be a real
-  fragmentation bug: a bare, unresolved `$ref` is not a self-contained block,
-  it's a pointer to one, which defeats the point of this chunking strategy.
-  `parse_openapi` resolves `$ref` pointers (recursively, with cycle
-  protection against mutually-referential schemas) against
+  description, request body schema, responses, and parameters together into a
+  single self-contained block. Klaviyo's spec references request/response
+  schemas indirectly via `{"$ref": "#/components/schemas/Name"}` rather than
+  inlining them — discovered during Task 6's milestone verification to be a
+  real fragmentation bug: a bare, unresolved `$ref` is not a self-contained
+  block, it's a pointer to one, which defeats the point of this chunking
+  strategy. `parse_openapi` resolves `$ref` pointers against
   `components/schemas` in the same file and inlines the resolved definition
   directly into the operation's chunk, rather than emitting separate chunks
   per schema — this keeps chunks self-contained without exploding chunk
   count (Klaviyo's `components/schemas` sections run into the hundreds of
-  entries, most unrelated to any single operation).
+  entries, most unrelated to any single operation). Resolution is bounded two
+  ways so it can't run away on pathological input: a cycle guard (`seen`)
+  refuses to revisit a schema name already in the current resolution path,
+  and a hop-count `max_depth` (default 4) stops following otherwise-acyclic
+  but very long `$ref` chains once 4 hops deep, leaving the schema at that
+  boundary as a bare unresolved `$ref` rather than expanding forever.
+  - **Serialization and truncation order**: the chunk's `text` is the block
+    serialized as *compact* JSON (`json.dumps(block)`, no `indent`) rather
+    than pretty-printed — this text is only ever consumed as embedding input
+    and prompt-assembly context, never displayed or re-parsed for human
+    readability, and pretty-printing was found to inflate size roughly 6.6x
+    for deeply-nested resolved schemas with no benefit. The block's keys are
+    ordered `summary, description, requestBody, responses, parameters` — i.e.
+    request/response body schemas are serialized *before* parameters. This
+    ordering matters because of `MAX_CHUNK_CHARS` (6000), a last-resort
+    length cap applied to the serialized text as a backstop against schemas
+    that are shallow but very wide (e.g. a large parameter list full of
+    enum-bearing sparse-fieldset schemas, or a `oneOf` with many substantial
+    variants) and so blow past what the depth limit alone protects against.
+    When a chunk's JSON exceeds the cap, it is hard-truncated at
+    `MAX_CHUNK_CHARS` characters with a trailing
+    `... [truncated: schema too large to fully inline, N total characters]`
+    marker — and because `requestBody`/`responses` serialize first, it's the
+    (usually less important, more verbose) parameter details that get cut
+    off, not the request/response payload schema that answers "what does
+    this endpoint's payload look like" questions. On the real corpus this
+    still triggers for a few `profiles.json` operations (e.g.
+    `POST /api/profiles`, whose resolved payload schema alone is close to
+    12,000 characters), but the truncated text still contains the full,
+    un-truncated `requestBody` — including its `required` arrays — because
+    that content is serialized well before the 6000-character cutoff.
 - **Markdown**: chunk at `##` boundaries. If a `##` section is large enough to
   need `###` splitting, each `###` sub-chunk carries its parent `##` heading
   text forward via `parent_context`.

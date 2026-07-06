@@ -70,12 +70,20 @@ def parse_openapi(path: Path) -> list[Chunk]:
             block = {
                 "summary": operation.get("summary", ""),
                 "description": operation.get("description", ""),
-                "parameters": _resolve_refs(operation.get("parameters", []), schemas),
                 "requestBody": _resolve_refs(operation.get("requestBody", {}), schemas),
                 "responses": _resolve_refs(operation.get("responses", {}), schemas),
+                "parameters": _resolve_refs(operation.get("parameters", []), schemas),
             }
             parent_context = f"{method.upper()} {api_path}"
-            text = json.dumps(block, indent=2)
+            # Compact (non-pretty-printed) JSON: this text is only ever consumed
+            # as embedding input / prompt-assembly context, never displayed or
+            # re-parsed for human readability, and indent=2 inflates size ~6.6x
+            # for deeply-nested resolved schemas with no benefit. Keys above are
+            # ordered so requestBody/responses (the payload/response schemas)
+            # serialize before parameters, so if MAX_CHUNK_CHARS truncation still
+            # has to kick in for some operation, it drops the less-critical
+            # parameter details rather than the request/response body content.
+            text = json.dumps(block)
             if len(text) > MAX_CHUNK_CHARS:
                 original_len = len(text)
                 text = (

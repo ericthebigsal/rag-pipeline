@@ -234,6 +234,74 @@ def test_openapi_oversized_block_gets_truncated(tmp_path):
     assert marker_index == MAX_CHUNK_CHARS
 
 
+def test_openapi_truncation_prioritizes_request_body_over_parameters(tmp_path):
+    """Regression test for the bug where a large `parameters` array serialized
+    before `requestBody` could consume the entire MAX_CHUNK_CHARS budget,
+    silently dropping the requestBody schema (the actual payload contents)
+    from the truncated chunk before it ever got serialized.
+
+    Construct `parameters` alone large enough to blow the truncation budget,
+    with a `requestBody` containing distinguishing "required" content. After
+    the fix (requestBody/responses ordered before parameters, compact JSON),
+    the marker content from requestBody must survive truncation.
+    """
+    wide_parameters = [
+        {
+            "name": f"fields.param_{i}",
+            "in": "query",
+            "description": "x" * 200,
+            "schema": {"type": "string", "enum": [f"value_{j}" for j in range(20)]},
+        }
+        for i in range(60)
+    ]
+    spec = {
+        "paths": {
+            "/api/profiles": {
+                "post": {
+                    "summary": "Create Profile",
+                    "description": "Upsert a profile.",
+                    "parameters": wide_parameters,
+                    "requestBody": {
+                        "content": {
+                            "application/vnd.api+json": {
+                                "schema": {"$ref": "#/components/schemas/ProfileCreateQuery"}
+                            }
+                        }
+                    },
+                    "responses": {},
+                }
+            }
+        },
+        "components": {
+            "schemas": {
+                "ProfileCreateQuery": {
+                    "type": "object",
+                    "required": ["some_marker_field"],
+                    "properties": {"some_marker_field": {"type": "object"}},
+                }
+            }
+        },
+    }
+    path = write(tmp_path, "profiles.json", json.dumps(spec))
+
+    chunks = parse_openapi(path)
+
+    assert len(chunks) == 1
+    text = chunks[0].text
+
+    # Sanity check: the parameters array alone is indeed large enough to have
+    # consumed the whole truncation budget if it had been serialized first.
+    params_only_size = len(json.dumps(wide_parameters))
+    assert params_only_size > MAX_CHUNK_CHARS
+
+    # The truncation marker confirms this chunk did in fact get truncated.
+    assert "[truncated: schema too large to fully inline" in text
+    # But requestBody's distinguishing content must have survived truncation
+    # because requestBody/responses are serialized before parameters.
+    assert '"required": ["some_marker_field"]' in text or '"required":["some_marker_field"]' in text
+    assert "some_marker_field" in text
+
+
 def test_markdown_section_without_h3_stays_single_chunk(tmp_path):
     content = "# Title\n\n## Known Live Issues\n\n| Issue | Fix |\n|---|---|\n| 401 | retry |\n"
     path = write(tmp_path, "skill.md", content)

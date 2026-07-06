@@ -128,9 +128,17 @@ error handling stays deliberately thin:
 - **API key**: `GEMINI_API_KEY` read from the environment at the start of
   `phase_2_embed.py`, `phase_3_search.py`, and `phase_4_app.py`. Missing key
   fails fast with a clear message before any embedding calls — no fallback.
-- **Embedding call failures** (rate limit, transient network): the exception
-  surfaces with the failing chunk's `id`/`source_file` in the message. No
-  retry/backoff machinery.
+- **Embedding call failures** (transient network, non-rate-limit errors): the
+  exception surfaces with the failing chunk's `id`/`source_file` in the
+  message. No retry/backoff machinery.
+- **Rate limiting (429) — narrow exception, discovered during implementation**:
+  the free-tier `gemini-embedding-001` quota rejects requests after roughly
+  ~28-30 calls in quick succession, unrelated to chunk size. `embed_chunks`
+  retries a 429 response with a short exponential backoff (fixed small number
+  of attempts, honoring a `Retry-After` hint if present) before giving up and
+  raising with the failing chunk's `id`. This is the only retry/backoff logic
+  in the codebase — it exists solely to survive the free-tier burst limit, not
+  as general-purpose resilience.
 - **Empty/missing corpus files**: `phase_1_parser.py` raises immediately if
   `corpus/` is empty or a referenced file is missing.
 - **Query before embeddings exist**: running `phase_3_search.py` or

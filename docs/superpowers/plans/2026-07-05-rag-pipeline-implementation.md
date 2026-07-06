@@ -16,6 +16,7 @@
 - Generation model: `gemini-2.5-flash`.
 - Vector storage: `data/vectors.npy` (float32 matrix) + `data/metadata.jsonl`, row-aligned strictly by insertion order.
 - `GEMINI_API_KEY` is read from the environment only, never hardcoded; every entry point fails fast with a clear message if it's missing.
+- No general retry/backoff machinery, with one narrow exception: `phase_2_embed.py`'s `embed_chunks` retries 429 responses from the free-tier embedding quota with a short exponential backoff (discovered during Task 4 — see spec's Config & Error Handling).
 - `corpus/` is a one-time static copy from `/Users/ericsalerno/Documents/agentic-example` — no live sync mechanism.
 - Dependency management: `requirements.txt` + `venv` (no poetry/uv).
 - License: MIT, `Copyright (c) 2026 Eric Salerno`, matching `nanogpt-scifi`.
@@ -469,22 +470,43 @@ No automated test for this task per the approved spec — it's thin API-calling 
 """Generate Gemini embeddings for the parsed corpus and persist them."""
 import json
 import os
+import time
 from pathlib import Path
 
 import numpy as np
 from google import genai
+from google.genai.errors import ClientError
 
 from src.phase_1_parser import Chunk, chunk_to_dict, parse_corpus
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EMBEDDING_MODEL = "gemini-embedding-001"
 
+# The free tier for gemini-embedding-001 rejects requests with 429 after
+# roughly ~28-30 calls in quick succession (discovered during Task 4
+# implementation, unrelated to chunk size). This is the only retry logic in
+# the codebase — a narrow exception to survive the free-tier burst limit,
+# not general-purpose resilience. See spec's Config & Error Handling section.
+MAX_429_RETRIES = 5
+BASE_BACKOFF_SECONDS = 5
+
+
+def _embed_with_retry(client, chunk: Chunk) -> list[float]:
+    for attempt in range(MAX_429_RETRIES + 1):
+        try:
+            response = client.models.embed_content(model=EMBEDDING_MODEL, contents=chunk.text)
+            return response.embeddings[0].values
+        except ClientError as e:
+            if getattr(e, "code", None) != 429 or attempt == MAX_429_RETRIES:
+                raise RuntimeError(f"Embedding failed for chunk {chunk.id!r}: {e}") from e
+            time.sleep(BASE_BACKOFF_SECONDS * (2 ** attempt))
+    raise AssertionError("unreachable")
+
 
 def embed_chunks(chunks: list[Chunk], client) -> np.ndarray:
     vectors = []
     for chunk in chunks:
-        response = client.models.embed_content(model=EMBEDDING_MODEL, contents=chunk.text)
-        vectors.append(response.embeddings[0].values)
+        vectors.append(_embed_with_retry(client, chunk))
     return np.array(vectors, dtype=np.float32)
 
 

@@ -311,22 +311,49 @@ class Chunk:
     text: str
 
 
+_SCHEMA_REF_PREFIX = "#/components/schemas/"
+
+
+def _resolve_refs(obj, schemas: dict, seen: frozenset = frozenset()):
+    """Recursively inline $ref pointers against components/schemas.
+
+    Klaviyo's spec references request/response schemas indirectly
+    (`{"$ref": "#/components/schemas/Name"}`) rather than inlining them. A
+    bare $ref is not a self-contained chunk, so this resolves it in place.
+    `seen` guards against mutually-referential schemas (e.g. a paginated
+    collection schema that references its own item type).
+    """
+    if isinstance(obj, dict):
+        if set(obj.keys()) == {"$ref"} and obj["$ref"].startswith(_SCHEMA_REF_PREFIX):
+            name = obj["$ref"][len(_SCHEMA_REF_PREFIX):]
+            if name in seen or name not in schemas:
+                return obj
+            return _resolve_refs(schemas[name], schemas, seen | {name})
+        return {k: _resolve_refs(v, schemas, seen) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_resolve_refs(v, schemas, seen) for v in obj]
+    return obj
+
+
 def parse_openapi(path: Path) -> list[Chunk]:
+    # _HTTP_METHODS is the whitelist added during Task 3's review fix round
+    # (excludes Path Item Object siblings like "parameters"/"servers").
     spec = json.loads(path.read_text())
+    schemas = spec.get("components", {}).get("schemas", {})
     source_file = str(path)
     chunks: list[Chunk] = []
     for api_path, methods in spec.get("paths", {}).items():
         if not isinstance(methods, dict):
             continue
         for method, operation in methods.items():
-            if not isinstance(operation, dict):
+            if method.lower() not in _HTTP_METHODS or not isinstance(operation, dict):
                 continue
             block = {
                 "summary": operation.get("summary", ""),
                 "description": operation.get("description", ""),
-                "parameters": operation.get("parameters", []),
-                "requestBody": operation.get("requestBody", {}),
-                "responses": operation.get("responses", {}),
+                "parameters": _resolve_refs(operation.get("parameters", []), schemas),
+                "requestBody": _resolve_refs(operation.get("requestBody", {}), schemas),
+                "responses": _resolve_refs(operation.get("responses", {}), schemas),
             }
             parent_context = f"{method.upper()} {api_path}"
             chunks.append(Chunk(

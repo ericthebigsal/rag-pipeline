@@ -107,7 +107,18 @@ brief's Context Fragmentation Test is designed to catch.
 
 - **OpenAPI**: one chunk per operation (`path` + `method`), bundling summary,
   parameters, request body schema, and responses together into a single
-  self-contained block.
+  self-contained block. Klaviyo's spec references request/response schemas
+  indirectly via `{"$ref": "#/components/schemas/Name"}` rather than inlining
+  them — discovered during Task 6's milestone verification to be a real
+  fragmentation bug: a bare, unresolved `$ref` is not a self-contained block,
+  it's a pointer to one, which defeats the point of this chunking strategy.
+  `parse_openapi` resolves `$ref` pointers (recursively, with cycle
+  protection against mutually-referential schemas) against
+  `components/schemas` in the same file and inlines the resolved definition
+  directly into the operation's chunk, rather than emitting separate chunks
+  per schema — this keeps chunks self-contained without exploding chunk
+  count (Klaviyo's `components/schemas` sections run into the hundreds of
+  entries, most unrelated to any single operation).
 - **Markdown**: chunk at `##` boundaries. If a `##` section is large enough to
   need `###` splitting, each `###` sub-chunk carries its parent `##` heading
   text forward via `parent_context`.

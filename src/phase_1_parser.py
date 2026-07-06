@@ -16,10 +16,27 @@ class Chunk:
 
 _HTTP_METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 
+_SCHEMA_REF_PREFIX = "#/components/schemas/"
+
+
+def _resolve_refs(obj, schemas: dict, seen: frozenset = frozenset()):
+    """Recursively inline $ref pointers against components/schemas."""
+    if isinstance(obj, dict):
+        if set(obj.keys()) == {"$ref"} and obj["$ref"].startswith(_SCHEMA_REF_PREFIX):
+            name = obj["$ref"][len(_SCHEMA_REF_PREFIX):]
+            if name in seen or name not in schemas:
+                return obj
+            return _resolve_refs(schemas[name], schemas, seen | {name})
+        return {k: _resolve_refs(v, schemas, seen) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_resolve_refs(v, schemas, seen) for v in obj]
+    return obj
+
 
 def parse_openapi(path: Path) -> list[Chunk]:
     spec = json.loads(path.read_text())
     source_file = str(path)
+    schemas = spec.get("components", {}).get("schemas", {})
     chunks: list[Chunk] = []
     for api_path, methods in spec.get("paths", {}).items():
         if not isinstance(methods, dict):
@@ -32,9 +49,9 @@ def parse_openapi(path: Path) -> list[Chunk]:
             block = {
                 "summary": operation.get("summary", ""),
                 "description": operation.get("description", ""),
-                "parameters": operation.get("parameters", []),
-                "requestBody": operation.get("requestBody", {}),
-                "responses": operation.get("responses", {}),
+                "parameters": _resolve_refs(operation.get("parameters", []), schemas),
+                "requestBody": _resolve_refs(operation.get("requestBody", {}), schemas),
+                "responses": _resolve_refs(operation.get("responses", {}), schemas),
             }
             parent_context = f"{method.upper()} {api_path}"
             chunks.append(Chunk(

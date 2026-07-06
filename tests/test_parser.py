@@ -38,6 +38,98 @@ def test_openapi_operation_bundles_path_method_params_body(tmp_path):
     assert body["requestBody"]["content"]["application/json"]["schema"]["type"] == "object"
 
 
+def test_openapi_resolves_schema_ref_inline(tmp_path):
+    spec = {
+        "paths": {
+            "/api/profiles": {
+                "post": {
+                    "summary": "Create Profile",
+                    "description": "Upsert a profile.",
+                    "parameters": [],
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/vnd.api+json": {
+                                "schema": {"$ref": "#/components/schemas/ProfileCreateQuery"}
+                            }
+                        },
+                    },
+                    "responses": {},
+                }
+            }
+        },
+        "components": {
+            "schemas": {
+                "ProfileCreateQuery": {
+                    "type": "object",
+                    "required": ["data"],
+                    "properties": {"data": {"type": "object"}},
+                }
+            }
+        },
+    }
+    path = write(tmp_path, "profiles.json", json.dumps(spec))
+
+    chunks = parse_openapi(path)
+
+    assert len(chunks) == 1
+    chunk = chunks[0]
+    # The resolved schema's actual content must be inlined, not a bare $ref pointer.
+    assert "$ref" not in chunk.text
+    body = json.loads(chunk.text)
+    resolved_schema = body["requestBody"]["content"]["application/vnd.api+json"]["schema"]
+    assert resolved_schema["required"] == ["data"]
+    assert resolved_schema["properties"]["data"]["type"] == "object"
+
+
+def test_openapi_ref_cycle_does_not_infinite_loop(tmp_path):
+    spec = {
+        "paths": {
+            "/api/collections": {
+                "get": {
+                    "summary": "List Collection",
+                    "description": "",
+                    "parameters": [],
+                    "responses": {
+                        "200": {
+                            "description": "OK",
+                            "content": {
+                                "application/json": {
+                                    "schema": {"$ref": "#/components/schemas/SchemaA"}
+                                }
+                            },
+                        }
+                    },
+                }
+            }
+        },
+        "components": {
+            "schemas": {
+                "SchemaA": {
+                    "type": "object",
+                    "properties": {"related": {"$ref": "#/components/schemas/SchemaB"}},
+                },
+                "SchemaB": {
+                    "type": "object",
+                    "properties": {"back": {"$ref": "#/components/schemas/SchemaA"}},
+                },
+            }
+        },
+    }
+    path = write(tmp_path, "collections.json", json.dumps(spec))
+
+    # Must terminate promptly rather than hang on the mutually-referential cycle.
+    chunks = parse_openapi(path)
+
+    assert len(chunks) == 1
+    body = json.loads(chunks[0].text)
+    schema_a = body["responses"]["200"]["content"]["application/json"]["schema"]
+    assert schema_a["properties"]["related"]["type"] == "object"
+    schema_b_inlined = schema_a["properties"]["related"]
+    # The cyclic occurrence (A -> B -> A) must be left as an unresolved $ref marker.
+    assert schema_b_inlined["properties"]["back"] == {"$ref": "#/components/schemas/SchemaA"}
+
+
 def test_markdown_section_without_h3_stays_single_chunk(tmp_path):
     content = "# Title\n\n## Known Live Issues\n\n| Issue | Fix |\n|---|---|\n| 401 | retry |\n"
     path = write(tmp_path, "skill.md", content)

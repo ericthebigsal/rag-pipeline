@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
 from google import genai
 
 from src.phase_3_search import search
@@ -37,6 +38,7 @@ def answer(question: str, client, data_dir: Path, k: int = 5) -> str:
 
 
 def main() -> None:
+    load_dotenv()
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY environment variable is not set.")

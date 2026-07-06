@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from dotenv import load_dotenv
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EMBEDDING_MODEL = "gemini-embedding-001"
@@ -46,6 +47,7 @@ def search(query: str, client, data_dir: Path, k: int = 5) -> list[dict]:
 
 
 def main() -> None:
+    load_dotenv()
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY environment variable is not set.")

@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+from dotenv import load_dotenv
 from google import genai
 from google.genai.errors import ClientError
 
@@ -54,6 +55,7 @@ def save_metadata(chunks: list[Chunk], data_dir: Path) -> None:
 
 
 def main() -> None:
+    load_dotenv()
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY environment variable is not set.")
